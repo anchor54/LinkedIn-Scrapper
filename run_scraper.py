@@ -44,15 +44,22 @@ def main():
     format_input = input("Output format (json/csv, default: json): ").lower().strip()
     output_format = format_input if format_input in ['json', 'csv'] else 'json'
     
+    # Content filtering
+    filter_input = input("Enable backend job filtering with OpenAI? (y/N): ").lower().strip()
+    enable_filtering = filter_input in ['y', 'yes']
+    
     print(f"\n🚀 Starting scraper with:")
     print(f"   - Headless mode: {'Yes' if headless else 'No'}")
     print(f"   - Use existing Chrome profile: {'Yes' if use_existing_profile else 'No'}")
     print(f"   - Max posts: {max_posts}")
     print(f"   - Output format: {output_format}")
+    print(f"   - Backend job filtering: {'Yes' if enable_filtering else 'No'}")
     
     # Update environment variables
     os.environ['MAX_POSTS'] = str(max_posts)
     os.environ['OUTPUT_FORMAT'] = output_format
+    os.environ['ENABLE_CONTENT_FILTERING'] = 'true' if enable_filtering else 'false'
+    os.environ['FILTER_BACKEND_JOBS'] = 'true' if enable_filtering else 'false'
     
     try:
         # Create and run scraper

@@ -23,6 +23,7 @@ from selenium.common.exceptions import TimeoutException, NoSuchElementException
 from webdriver_manager.chrome import ChromeDriverManager
 from fake_useragent import UserAgent
 from dotenv import load_dotenv
+import openai
 
 # Load environment variables
 load_dotenv()
@@ -76,6 +77,24 @@ class LinkedInScraper:
         self.output_file = os.getenv('OUTPUT_FILE', 'linkedin_posts')
         self.use_existing_profile = os.getenv('USE_EXISTING_PROFILE', 'true').lower() == 'true'
         self.use_existing_session = os.getenv('USE_EXISTING_SESSION', 'true').lower() == 'true'
+        
+        # OpenAI configuration
+        self.openai_api_key = os.getenv('OPENAI_API_KEY')
+        self.enable_content_filtering = os.getenv('ENABLE_CONTENT_FILTERING', 'false').lower() == 'true'
+        self.filter_backend_jobs = os.getenv('FILTER_BACKEND_JOBS', 'false').lower() == 'true'
+        
+        # Initialize OpenAI client if API key is provided
+        if self.openai_api_key and self.enable_content_filtering:
+            try:
+                self.openai_client = openai.OpenAI(api_key=self.openai_api_key)
+                logger.info("OpenAI client initialized for content filtering")
+            except Exception as e:
+                logger.error(f"Failed to initialize OpenAI client: {e}")
+                self.openai_client = None
+        else:
+            self.openai_client = None
+            if self.enable_content_filtering:
+                logger.warning("Content filtering enabled but OpenAI API key not provided")
         
         # Only require credentials if not using existing session
         if not self.use_existing_session and (not self.email or not self.password):
@@ -173,14 +192,26 @@ class LinkedInScraper:
                 chrome_options.add_argument('--disable-backgrounding-occluded-windows')
                 chrome_options.add_argument('--disable-renderer-backgrounding')
             
-            # Set user agent
-            ua = UserAgent()
-            chrome_options.add_argument(f'--user-agent={ua.random}')
+            # Set desktop user agent to ensure desktop view
+            desktop_user_agent = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+            chrome_options.add_argument(f'--user-agent={desktop_user_agent}')
+            
+            # Force desktop viewport
+            chrome_options.add_argument('--window-size=1920,1080')
+            chrome_options.add_argument('--start-maximized')
             
             # Initialize driver - force Google Chrome
             service = Service(ChromeDriverManager(chrome_type="google-chrome").install())
             self.driver = webdriver.Chrome(service=service, options=chrome_options)
             self.driver.execute_script("Object.defineProperty(navigator, 'webdriver', {get: () => undefined})")
+            
+            # Set window size to ensure desktop view (not mobile)
+            self.driver.set_window_size(1920, 1080)  # Full HD resolution
+            logger.info("Browser window set to desktop size (1920x1080)")
+            
+            # Maximize the browser window to full screen
+            self.driver.maximize_window()
+            logger.info("Browser window maximized to full screen")
             
             self.wait = WebDriverWait(self.driver, self.page_load_timeout)
             logger.info("Chrome driver initialized successfully")
@@ -193,6 +224,17 @@ class LinkedInScraper:
             else:
                 raise
     
+    def _ensure_desktop_mode(self):
+        """Ensure the browser is in desktop mode"""
+        try:
+            # Set viewport size via JavaScript to ensure desktop mode
+            self.driver.execute_script("window.resizeTo(1920, 1080);")
+            self.driver.execute_script("Object.defineProperty(screen, 'width', {get: function() { return 1920; }});")
+            self.driver.execute_script("Object.defineProperty(screen, 'height', {get: function() { return 1080; }});")
+            logger.info("Desktop mode enforced via JavaScript")
+        except Exception as e:
+            logger.warning(f"Could not enforce desktop mode: {e}")
+
     def login(self, use_existing_session=True):
         """Login to LinkedIn or use existing session"""
         try:
@@ -201,6 +243,9 @@ class LinkedInScraper:
                 # Try to go directly to LinkedIn feed
                 self.driver.get("https://www.linkedin.com/feed/")
                 time.sleep(5)
+                
+                # Ensure desktop mode
+                self._ensure_desktop_mode()
                 
                 # Check if we're already logged in by looking for feed elements
                 try:
@@ -239,6 +284,9 @@ class LinkedInScraper:
             
             logger.info("Successfully logged in to LinkedIn")
             time.sleep(3)  # Additional wait for page to fully load
+            
+            # Ensure desktop mode after login
+            self._ensure_desktop_mode()
             
         except TimeoutException:
             logger.error("Login timeout - check credentials or network connection")
@@ -461,6 +509,61 @@ class LinkedInScraper:
             logger.debug("Fallback method also failed")
             return ""
     
+    def _is_backend_hiring_post(self, post_content: str, author_name: str = "", author_title: str = "") -> bool:
+        """Check if the post is about hiring for backend roles using OpenAI"""
+        if not self.openai_client or not self.enable_content_filtering or not self.filter_backend_jobs:
+            return True  # If filtering is disabled, include all posts
+        
+        if not post_content.strip():
+            return False  # Skip empty posts
+        
+        try:
+            # Prepare the content for analysis
+            full_content = f"Author: {author_name}\nTitle: {author_title}\nContent: {post_content}"
+            
+            # Create the prompt for OpenAI
+            prompt = f"""
+            Analyze the following LinkedIn post to determine if it's about hiring for backend development roles.
+            
+            Backend roles include: Backend Developer, Backend Engineer, Server-side Developer, API Developer, 
+            Database Developer, DevOps Engineer, Software Engineer (Backend), Full-stack Developer (with backend focus),
+            Python Developer, Java Developer, Node.js Developer, .NET Developer, etc.
+            
+            Look for keywords like: hiring, job, position, opportunity, backend, server, API, database, 
+            microservices, cloud, AWS, Azure, GCP, Python, Java, Node.js, .NET, etc.
+            
+            Post content:
+            {full_content}
+            
+            Respond with only "YES" if this post is about hiring for backend roles, or "NO" if it's not.
+            Be strict - only return YES for clear hiring posts about backend positions.
+            """
+            
+            # Call OpenAI API with error handling
+            if not self.openai_client:
+                logger.warning("OpenAI client not available, including post by default")
+                return True
+                
+            response = self.openai_client.chat.completions.create(
+                model="gpt-3.5-turbo",
+                messages=[
+                    {"role": "system", "content": "You are an expert at analyzing LinkedIn posts to identify backend hiring opportunities. Be precise and only identify clear hiring posts for backend roles."},
+                    {"role": "user", "content": prompt}
+                ],
+                max_tokens=10,
+                temperature=0.1
+            )
+            
+            result = response.choices[0].message.content.strip().upper()
+            is_backend_hiring = result == "YES"
+            
+            logger.debug(f"OpenAI analysis result: {result} for post: {post_content[:50]}...")
+            return is_backend_hiring
+            
+        except Exception as e:
+            logger.warning(f"OpenAI analysis failed: {str(e)}. Including post by default.")
+            return True  # Include post if analysis fails
+    
     def _select_recent_feed(self):
         """Click ember39 button and select 'Recent' option from ember40 dropdown"""
         try:
@@ -524,15 +627,24 @@ class LinkedInScraper:
             logger.info(f"Found {len(post_elements)} post elements to process")
             
             # Extract data from each post
+            filtered_count = 0
             for i, post_element in enumerate(post_elements[:self.max_posts]):
                 logger.info(f"Processing post {i+1}/{min(len(post_elements), self.max_posts)}")
                 
                 post_data = self.extract_post_data(post_element)
                 if post_data:
-                    self.posts_data.append(post_data)
+                    # Check if this is a backend hiring post
+                    if self._is_backend_hiring_post(post_data.post_content, post_data.author_name, post_data.author_title):
+                        self.posts_data.append(post_data)
+                        logger.info(f"✅ Post {i+1} accepted: Backend hiring post")
+                    else:
+                        filtered_count += 1
+                        logger.info(f"❌ Post {i+1} filtered out: Not a backend hiring post")
                 
                 # Small delay to avoid being too aggressive
                 time.sleep(0.5)
+            
+            logger.info(f"Filtered out {filtered_count} non-backend hiring posts")
             
             logger.info(f"Successfully scraped {len(self.posts_data)} posts")
 

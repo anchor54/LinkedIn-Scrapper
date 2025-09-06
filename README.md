@@ -12,6 +12,7 @@ A comprehensive Python tool to scrape LinkedIn posts with proper authentication,
 - 📝 **Detailed Logging**: Comprehensive logging for monitoring and debugging
 - ⚙️ **Configurable**: Customizable settings via environment variables
 - 🌐 **Chrome Profile Support**: Use your existing Chrome browser data for seamless login
+- 🤖 **AI-Powered Filtering**: Use OpenAI to filter posts for specific job types (e.g., backend roles)
 
 ## Extracted Data
 
@@ -48,6 +49,30 @@ The scraper automatically selects the "Recent" feed type for optimal post discov
 
 This ensures you get the most recent and relevant posts from your LinkedIn feed.
 
+### AI-Powered Content Filtering
+
+The scraper includes intelligent filtering using OpenAI's API to identify specific types of posts:
+
+1. **Backend Job Filtering**: Automatically identifies posts about backend development roles
+2. **Smart Analysis**: Uses GPT-3.5-turbo to analyze post content, author info, and context
+3. **Precise Matching**: Looks for keywords like "hiring", "backend", "API", "database", etc.
+4. **Configurable**: Can be enabled/disabled via environment variables
+
+#### Supported Backend Roles:
+- Backend Developer/Engineer
+- Server-side Developer
+- API Developer
+- Database Developer
+- DevOps Engineer
+- Python/Java/Node.js/.NET Developer
+- Full-stack Developer (with backend focus)
+
+#### How It Works:
+1. **Content Analysis**: Each post is analyzed by OpenAI for hiring intent and backend relevance
+2. **Smart Filtering**: Only posts identified as backend hiring opportunities are saved
+3. **Fallback Protection**: If AI analysis fails, posts are included by default
+4. **Cost Efficient**: Uses minimal tokens with optimized prompts
+
 ## Installation
 
 ### Prerequisites
@@ -78,6 +103,11 @@ This ensures you get the most recent and relevant posts from your LinkedIn feed.
    # LinkedIn Credentials (only needed if not using existing Chrome session)
    LINKEDIN_EMAIL=your_email@example.com
    LINKEDIN_PASSWORD=your_password
+   
+   # OpenAI Configuration (for content filtering)
+   OPENAI_API_KEY=your_openai_api_key_here
+   ENABLE_CONTENT_FILTERING=true
+   FILTER_BACKEND_JOBS=true
    
    # Scraping Configuration
    MAX_POSTS=100
@@ -114,6 +144,9 @@ You can customize the scraper behavior by modifying the `.env` file:
 | `PAGE_LOAD_TIMEOUT` | Page load timeout (seconds) | 30 |
 | `USE_EXISTING_PROFILE` | Use existing Chrome profile | true |
 | `USE_EXISTING_SESSION` | Use existing LinkedIn session | true |
+| `OPENAI_API_KEY` | OpenAI API key for content filtering | Required for filtering |
+| `ENABLE_CONTENT_FILTERING` | Enable AI-powered content filtering | false |
+| `FILTER_BACKEND_JOBS` | Filter for backend job posts only | false |
 | `OUTPUT_FORMAT` | Output format (json/csv) | json |
 | `OUTPUT_FILE` | Base name for output file | linkedin_posts |
 
